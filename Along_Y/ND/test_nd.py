@@ -1,0 +1,418 @@
+import proposal as pp
+import math
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from tqdm import tqdm
+
+# verbose mode of the compiler
+pp.logging.set_loglevel(pp.logging.loglevel.debug)
+# set the seed for random genrator
+pp.RandomGenerator.get().set_seed(22)
+# save interpolation tables to /tmp folder
+#pp.InterpolationSettings.tables_path = "/tmp"
+
+## Plot Style
+plt.rcParams['figure.figsize'] = (8, 6)
+plt.rcParams['font.size'] = 12
+plt.rcParams['lines.linewidth'] = 2
+plt.rcParams['axes.labelsize'] = 14
+
+# Particle definition, Medium, Energy cuts
+MuMinus = pp.particle.MuMinusDef()
+standard_rock_comp = pp.component.Component("standard", 11, 21.71, 1)
+#standard_rock_comp = pp.component.Component("standard", 10.98, 22.32, 1) # Z=11, A=22
+Rock = pp.medium.Medium("standardrock", 136.4, -3.7738, 0.08301, 3.4120, 0.0492, 3.0549, 0, 2.650, [standard_rock_comp])
+
+#individual_rock_component = pp.component.Component("rock_comp", 10.978, 22.322, 1) # Z=11.2, A=22.2
+#Rock = pp.medium.Medium("my_rock", 136.4, -3.7738, 0.08301, 3.4120, 0.0492, 3.0549, 0, 2.650, [individual_rock_component])
+
+
+#Rock = pp.medium.StandardRock()
+EnergyCuts = pp.EnergyCutSettings(np.inf, 0.0148, True)
+
+
+## Parameters for crosssections
+args_brems = {
+    "parametrization": pp.parametrization.bremsstrahlung.KelnerKokoulinPetrukhin(True, MuMinus, Rock),
+    "particle_def": MuMinus,
+    "target": Rock,
+    "interpolate": True,
+    "cuts": EnergyCuts
+}
+
+args_epair = {
+    "parametrization": pp.parametrization.pairproduction.KelnerKokoulinPetrukhin(True, MuMinus, Rock),
+    "particle_def": MuMinus,
+    "target": Rock,
+    "interpolate": True,
+    "cuts": EnergyCuts
+}
+
+args_ion = {
+    "parametrization": pp.parametrization.ionization.BetheBlochRossi(EnergyCuts),
+    "particle_def": MuMinus,
+    "target": Rock,
+    "interpolate": True,
+    "cuts": EnergyCuts
+}
+
+args_photo = {
+    "parametrization": pp.parametrization.photonuclear.AbramowiczLevinLevyMaor97(pp.parametrization.photonuclear.ShadowButkevichMikheyev()),
+    "particle_def": MuMinus,
+    "target": Rock,
+    "interpolate": True,
+    "cuts": EnergyCuts
+}
+
+# make crosssections
+brems = pp.crosssection.make_crosssection(**args_brems)
+epair = pp.crosssection.make_crosssection(**args_epair)
+ion = pp.crosssection.make_crosssection(**args_ion)
+photo = pp.crosssection.make_crosssection(**args_photo)
+
+
+
+# Interaction_Types
+inter_type_brems = pp.particle.Interaction_Type.brems
+inter_type_epair = pp.particle.Interaction_Type.epair
+inter_type_ion = pp.particle.Interaction_Type.ioniz
+inter_type_photo = pp.particle.Interaction_Type.photonuclear
+
+inter_type =[inter_type_brems, inter_type_epair, inter_type_ion, inter_type_photo]
+
+# Scattering
+multiple_scatter = pp.make_multiple_scattering("highlandintegral", MuMinus, Rock, [brems, epair, ion, photo], True)
+
+stochastic_deflect = pp.make_default_stochastic_deflection(inter_type, MuMinus, Rock)
+
+
+# Defining Utilities
+collection = pp.PropagationUtilityCollection()
+collection.displacement = pp.make_displacement([brems, epair, ion, photo], True)
+collection.interaction = pp.make_interaction([brems, epair, ion, photo], True)
+collection.time = pp.make_time([brems, epair, ion, photo], MuMinus, True)
+
+#collection.scattering = pp.scattering.ScatteringMultiplier(multiple_scatter, 1.0)
+#collection.scattering = pp.scattering.ScatteringMultiplier(stochastic_deflect,[(inter_type[0], 1.0)])
+
+collection.scattering = pp.scattering.Scattering(multiple_scatter, stochastic_deflect)
+collection.decay = pp.make_decay([brems, epair, ion, photo], MuMinus, True)
+collection.cont_rand = pp.make_contrand([brems, epair, ion, photo], True)
+
+utility = pp.PropagationUtility(collection = collection)
+
+
+## Defining geometry
+# Hierarchy of the geometry: For overlapping geometries, the geometry with the highest hierarchy will be used first. For overlapping Sector geometries with equal hierarchy, PROPOSAL will prefer the Sector that has been defined first.
+
+geometry0 = pp.geometry.Box(pp.Cartesian3D(0,0,0), 1E8, 1E8, 1E8)
+geometry0.hierarchy = 4
+density_distr0 = pp.density_distribution.density_homogeneous(1.0)
+"""
+glacial = pp.geometry.Box(pp.Cartesian3D(0,9485,0), 6440, 2220, 6440)
+glacial.hierarchy = 1
+density_distr_glacial = pp.density_distribution.density_homogeneous(2.29)
+
+dolomite = pp.geometry.Box(pp.Cartesian3D(0,0,0), 6440, 16750, 6440)
+dolomite.hierarchy = 2
+density_distr_dolomite = pp.density_distribution.density_homogeneous(2.41)
+
+# ndc = nd cavern
+ndc = pp.geometry.Box(pp.Cartesian3D(0,0,0), 2330, 2330, 3220)
+ndc.hierarchy = 3
+density_distr_ndc = pp.density_distribution.density_homogeneous(1.0)
+
+nd = pp.geometry.Box(pp.Cartesian3D(0,0,0), 390, 390, 1280)
+nd.hierarchy = 4
+density_distr_nd = pp.density_distribution.density_homogeneous(1.35)
+"""
+
+
+glacial = pp.geometry.Box(pp.Cartesian3D(0,15000,0), 10000, 10000, 10000)
+glacial.hierarchy = 3
+density_distr_glacial = pp.density_distribution.density_homogeneous(2.33)
+
+dolomite = pp.geometry.Box(pp.Cartesian3D(0,0,0), 20000, 20000, 20000)
+dolomite.hierarchy = 2
+density_distr_dolomite = pp.density_distribution.density_homogeneous(2.33)
+
+# ndc = nd cavern
+ndc = pp.geometry.Box(pp.Cartesian3D(0,0,0), 2000, 2000, 2000)
+ndc.hierarchy = 1
+density_distr_ndc = pp.density_distribution.density_homogeneous(1.0)
+
+nd = pp.geometry.Box(pp.Cartesian3D(0,0,0), 1000, 1000, 1000)
+nd.hierarchy = 0
+density_distr_nd = pp.density_distribution.density_homogeneous(1.35)
+
+
+# Putting together our Propagator
+#prop = pp.Propagator(MuMinus, [(geometry1, utility, density_distr1), (geometry0, utility, density_distr0)])
+prop = pp.Propagator(MuMinus, [(geometry0, utility, density_distr0), (glacial, utility, density_distr_glacial), (dolomite, utility, density_distr_dolomite), (ndc, utility, density_distr_ndc), (nd, utility, density_distr_nd)])
+
+
+# Defining initial State
+init_state = pp.particle.ParticleState()
+init_state.type = pp.particle.MuMinusDef().particle_type
+init_state.energy = 120000 # initial energy in MeV
+init_state.position = pp.Cartesian3D(0, 19999, 0) #Inside Glacial
+
+#init_state.position = pp.Cartesian3D(0, 10594, 0) #Inside Glacial
+#init_state.position = pp.Cartesian3D(0, 8374, 0) #Inside Dolomite
+init_state.direction = pp.Cartesian3D(0, -1, 0)
+
+
+# Number of particles, radian to degree converter
+proposal_STATISTICS = int(3000)
+rad_to_deg = 180/3.1416
+
+
+## Arrays
+# glacial Arrays
+proposal_glacial_entry_point_state_array = np.array([])
+proposal_glacial_entry_point_None_state_array = np.array([])
+proposal_glacial_entry_point_prop_dist = np.array([])
+proposal_glacial_entry_point_energy_diff = np.array([])
+proposal_glacial_entry_point_position_angle = np.array([])
+proposal_glacial_entry_point_momentum_angle = np.array([])
+proposal_glacial_entry_point_time_elapsed = np.array([])
+
+proposal_glacial_exit_point_state_array = np.array([])
+proposal_glacial_exit_point_None_state_array = np.array([])
+proposal_glacial_exit_point_prop_dist = np.array([])
+proposal_glacial_exit_point_energy_diff = np.array([])
+proposal_glacial_exit_point_position_angle = np.array([])
+proposal_glacial_exit_point_momentum_angle = np.array([])
+proposal_glacial_exit_point_time_elapsed = np.array([])
+
+# dolomite Arrays
+proposal_dolomite_entry_point_state_array = np.array([])
+proposal_dolomite_entry_point_None_state_array = np.array([])
+proposal_dolomite_entry_point_prop_dist = np.array([])
+proposal_dolomite_entry_point_energy_diff = np.array([])
+proposal_dolomite_entry_point_position_angle = np.array([])
+proposal_dolomite_entry_point_momentum_angle = np.array([])
+proposal_dolomite_entry_point_time_elapsed = np.array([])
+
+proposal_dolomite_exit_point_state_array = np.array([])
+proposal_dolomite_exit_point_None_state_array = np.array([])
+proposal_dolomite_exit_point_prop_dist = np.array([])
+proposal_dolomite_exit_point_energy_diff = np.array([])
+proposal_dolomite_exit_point_position_angle = np.array([])
+proposal_dolomite_exit_point_momentum_angle = np.array([])
+proposal_dolomite_exit_point_time_elapsed = np.array([])
+
+# ndc Arrays
+proposal_ndc_entry_point_state_array = np.array([])
+proposal_ndc_entry_point_None_state_array = np.array([])
+proposal_ndc_entry_point_prop_dist = np.array([])
+proposal_ndc_entry_point_energy_diff = np.array([])
+proposal_ndc_entry_point_position_angle = np.array([])
+proposal_ndc_entry_point_momentum_angle = np.array([])
+proposal_ndc_entry_point_time_elapsed = np.array([])
+
+proposal_ndc_exit_point_state_array = np.array([])
+proposal_ndc_exit_point_None_state_array = np.array([])
+proposal_ndc_exit_point_prop_dist = np.array([])
+proposal_ndc_exit_point_energy_diff = np.array([])
+proposal_ndc_exit_point_position_angle = np.array([])
+proposal_ndc_exit_point_momentum_angle = np.array([])
+proposal_ndc_exit_point_time_elapsed = np.array([])
+
+# nd Arrays
+proposal_nd_entry_point_state_array = np.array([])
+proposal_nd_entry_point_None_state_array = np.array([])
+proposal_nd_entry_point_prop_dist = np.array([])
+proposal_nd_entry_point_energy_diff = np.array([])
+proposal_nd_entry_point_position_angle = np.array([])
+proposal_nd_entry_point_momentum_angle = np.array([])
+proposal_nd_entry_point_time_elapsed = np.array([])
+
+proposal_nd_exit_point_state_array = np.array([])
+proposal_nd_exit_point_None_state_array = np.array([])
+proposal_nd_exit_point_prop_dist = np.array([])
+proposal_nd_exit_point_energy_diff = np.array([])
+proposal_nd_exit_point_position_angle = np.array([])
+proposal_nd_exit_point_momentum_angle = np.array([])
+proposal_nd_exit_point_time_elapsed = np.array([])
+
+# final point Arrays
+proposal_final_point_state_array = np.array([])
+proposal_final_point_None_state_array = np.array([])
+proposal_final_point_prop_dist = np.array([])
+proposal_final_point_energy_diff = np.array([])
+proposal_final_point_position_angle = np.array([])
+proposal_final_point_momentum_angle = np.array([])
+proposal_final_point_time_elapsed = np.array([])
+
+
+
+
+## Storing up the states in the respective array.
+for i in tqdm(range(proposal_STATISTICS)):
+    ## Propagated or Secondaries or Final State
+    secondaries = prop.propagate(init_state)
+    ## Store final point states. -1 for final state
+    final_point_state = secondaries.track()[-1]
+    ## Particles that decayed before coming to stop may result None state.
+    if(final_point_state == None):
+        proposal_final_point_None_state_array = np.append(proposal_final_point_None_state_array, final_point_state)
+    else:
+        proposal_final_point_state_array = np.append(proposal_final_point_state_array, final_point_state)
+
+
+    ## Store the glacial entry_point states
+    glacial_entry_point_state = secondaries.entry_point(dolomite)
+    print(glacial_entry_point_state)
+    ## Particles that do not enter glacial is going to be 'None' object. We need to exclude them from the list.
+    if(glacial_entry_point_state == None):
+        proposal_glacial_entry_point_None_state_array = np.append(proposal_glacial_entry_point_None_state_array, glacial_entry_point_state)
+    else:
+        proposal_glacial_entry_point_state_array = np.append(proposal_glacial_entry_point_state_array, glacial_entry_point_state)
+
+
+    ## Store the glacial exit_point states
+    glacial_exit_point_state = secondaries.exit_point(glacial)
+    ## Particles that do not exit glacial is going to be 'None' object. We need to exclude them from the list.
+    if(glacial_exit_point_state == None):
+        proposal_glacial_exit_point_None_state_array = np.append(proposal_glacial_exit_point_None_state_array, glacial_exit_point_state)
+    else:
+        proposal_glacial_exit_point_state_array = np.append(proposal_glacial_exit_point_state_array, glacial_exit_point_state)
+
+
+
+    ## Store the dolomite entry_point states
+    dolomite_entry_point_state = secondaries.entry_point(dolomite)
+    ## Particles that do not enter dolomite is going to be 'None' object. We need to exclude them from the list.
+    if(dolomite_entry_point_state == None):
+        proposal_dolomite_entry_point_None_state_array = np.append(proposal_dolomite_entry_point_None_state_array, dolomite_entry_point_state)
+    else:
+        proposal_dolomite_entry_point_state_array = np.append(proposal_dolomite_entry_point_state_array, dolomite_entry_point_state)
+
+
+    ## Store the dolomite exit_point states
+    dolomite_exit_point_state = secondaries.exit_point(dolomite)
+    ## Particles that do not exit dolomite is going to be 'None' object. We need to exclude them from the list.
+    if(dolomite_exit_point_state == None):
+        proposal_dolomite_exit_point_None_state_array = np.append(proposal_dolomite_exit_point_None_state_array, dolomite_exit_point_state)
+    else:
+        proposal_dolomite_exit_point_state_array = np.append(proposal_dolomite_exit_point_state_array, dolomite_exit_point_state)
+
+
+
+    ## Store the ndc entry_point states
+    ndc_entry_point_state = secondaries.entry_point(ndc)
+    ## Particles that do not enter ndc is going to be 'None' object. We need to exclude them from the list.
+    if(ndc_entry_point_state == None):
+        proposal_ndc_entry_point_None_state_array = np.append(proposal_ndc_entry_point_None_state_array, ndc_entry_point_state)
+    else:
+        proposal_ndc_entry_point_state_array = np.append(proposal_ndc_entry_point_state_array, ndc_entry_point_state)
+
+
+    ## Store the ndc exit_point states
+    ndc_exit_point_state = secondaries.exit_point(ndc)
+    ## Particles that do not exit ndc is going to be 'None' object. We need to exclude them from the list.
+    if(ndc_exit_point_state == None):
+        proposal_ndc_exit_point_None_state_array = np.append(proposal_ndc_exit_point_None_state_array, ndc_exit_point_state)
+    else:
+        proposal_ndc_exit_point_state_array = np.append(proposal_ndc_exit_point_state_array, ndc_exit_point_state)
+
+
+
+    ## Store the nd entry_point states
+    nd_entry_point_state = secondaries.entry_point(nd)
+    ## Particles that do not enter nd is going to be 'None' object. We need to exclude them from the list.
+    if(nd_entry_point_state == None):
+        proposal_nd_entry_point_None_state_array = np.append(proposal_nd_entry_point_None_state_array, nd_entry_point_state)
+    else:
+        proposal_nd_entry_point_state_array = np.append(proposal_nd_entry_point_state_array, nd_entry_point_state)
+
+
+    ## Store the nd exit_point states
+    nd_exit_point_state = secondaries.exit_point(nd)
+    ## Particles that do not exit nd is going to be 'None' object. We need to exclude them from the list.
+    if(nd_exit_point_state == None):
+        proposal_nd_exit_point_None_state_array = np.append(proposal_nd_exit_point_None_state_array, nd_exit_point_state)
+    else:
+        proposal_nd_exit_point_state_array = np.append(proposal_nd_exit_point_state_array, nd_exit_point_state)
+
+
+
+## Printing out some important values.
+print("Numer of Particles ", proposal_STATISTICS)
+print()
+
+print("glacial: entry ", len(proposal_glacial_entry_point_state_array))
+print("glacial: did not enter ", len(proposal_glacial_entry_point_None_state_array))
+print("glacial: exit ", len(proposal_glacial_exit_point_state_array))
+print("glacial: did not exit ", len(proposal_glacial_exit_point_None_state_array))
+print()
+
+print("dolomite: entry ", len(proposal_dolomite_entry_point_state_array))
+print("dolomite: did not enter ", len(proposal_dolomite_entry_point_None_state_array))
+print("dolomite: exit ", len(proposal_dolomite_exit_point_state_array))
+print("dolomite: did not exit ", len(proposal_dolomite_exit_point_None_state_array))
+print()
+
+print("ndc: entry ", len(proposal_ndc_entry_point_state_array))
+print("ndc: did not enter ", len(proposal_ndc_entry_point_None_state_array))
+print("ndc: exit ", len(proposal_ndc_exit_point_state_array))
+print("ndc: did not exit ", len(proposal_ndc_exit_point_None_state_array))
+print()
+
+print("nd: entry ", len(proposal_nd_entry_point_state_array))
+print("nd: did not enter ", len(proposal_nd_entry_point_None_state_array))
+print("nd: exit ", len(proposal_nd_exit_point_state_array))
+print("nd: did not exit ", len(proposal_nd_exit_point_None_state_array))
+print()
+
+print("final ", len(proposal_final_point_state_array))
+print("final_None ", len(proposal_final_point_None_state_array))
+print()
+
+
+"""
+## Exit Point Plotting
+plt.xlabel("Proposal_Exit_Point_Prop_Dist(cm)")
+plt.hist(proposal_exit_point_prop_dist)
+plt.show()
+
+plt.xlabel("Proposal_Exit_Point_Energy_Diff(GeV)")
+plt.hist(proposal_exit_point_energy_diff)
+plt.show()
+
+plt.xlabel("Proposal_Exit_Point_Position_Angle(Degree)")
+plt.hist(proposal_exit_point_position_angle)
+plt.show()
+
+plt.xlabel("Proposal_Exit_Point_Momentum_Angle(Degree)")
+plt.hist(proposal_exit_point_momentum_angle)
+plt.show()
+"""
+
+
+"""
+## Final State Plotting
+plt.xlabel("Proposal_Final_Point_Prop_Dist(cm)")
+#my_bins = np.linspace(500, 1000, 100)
+#plt.xticks(np.arange(500, 1050, 50))
+#plt.hist(proposal_final_point_prop_dist, bins = my_bins, edgecolor = "black")
+plt.hist(proposal_final_point_prop_dist, bins = 50, edgecolor = "black")
+plt.show()
+"""
+
+
+"""
+plt.xlabel("Proposal_Final_Point_Energy_Diff(GeV)")
+plt.hist(proposal_final_point_energy_diff, bins = 100, edgecolor = "black")
+plt.show()
+
+plt.xlabel("Proposal_Final_Point_Position_Angle(Degree)")
+plt.hist(proposal_final_point_position_angle)
+plt.show()
+
+plt.xlabel("Proposal_Final_Point_Momentum_Angle(Degree)")
+plt.hist(proposal_final_point_momentum_angle)
+plt.show()
+"""
